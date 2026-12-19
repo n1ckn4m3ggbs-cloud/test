@@ -1,5 +1,5 @@
 import { getColor } from '../../config/bot.js';
-import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, PermissionsBitField, ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags } from 'discord.js';
 import { createEmbed, successEmbed, infoEmbed, warningEmbed } from '../../utils/embeds.js';
 import { getGuildConfig, setGuildConfig } from '../../services/config/guildConfig.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -7,6 +7,7 @@ import { logger } from '../../utils/logger.js';
 import { handleInteractionError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 
 import ticketConfig from './modules/ticket_dashboard.js';
+import { TICKET_CATEGORIES } from '../../services/ticketCategories.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -149,11 +150,21 @@ description: panelMessage,
                     .setStyle(ButtonStyle.Primary)
                     .setEmoji("📩"),
             );
+            const categoryMenu = new ActionRowBuilder().addComponents(
+                new StringSelectMenuBuilder()
+                    .setCustomId('create_ticket_category')
+                    .setPlaceholder('Choose a ticket category')
+                    .addOptions(TICKET_CATEGORIES.map(({ label, value, description }) => ({
+                        label,
+                        value,
+                        description,
+                    }))),
+            );
 
             try {
                 const sentPanel = await panelChannel.send({
                     embeds: [setupEmbed],
-                    components: [ticketButton],
+                    components: [ticketButton, categoryMenu],
                 });
 
                 if (client.db && interaction.guildId) {

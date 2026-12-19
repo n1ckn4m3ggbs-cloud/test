@@ -4,6 +4,36 @@ import { getGuildConfig } from './config/guildConfig.js';
 import { getGuildBirthdays, setBirthday as dbSetBirthday, deleteBirthday as dbDeleteBirthday, getMonthName, getBirthdayTrackingKey } from '../utils/database.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
+import { getLevelingConfig } from './leveling/leveling.js';
+import { addXp } from './leveling/xpSystem.js';
+
+const BIRTHDAY_XP_REWARD = 100;
+
+async function awardBirthdayXp(client, guild, member, year) {
+  const levelingConfig = await getLevelingConfig(client, guild.id);
+  if (!levelingConfig?.enabled) return false;
+
+  const rewardKey = `guild:${guild.id}:birthdays:xp:${year}`;
+  const rewards = (await client.db.get(rewardKey, {})) || {};
+  if (rewards[member.id]) return false;
+
+  rewards[member.id] = { claimedAt: new Date().toISOString() };
+  await client.db.set(rewardKey, rewards);
+
+  try {
+    const result = await addXp(client, guild, member, BIRTHDAY_XP_REWARD);
+    if (!result) {
+      delete rewards[member.id];
+      await client.db.set(rewardKey, rewards);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    delete rewards[member.id];
+    await client.db.set(rewardKey, rewards);
+    throw error;
+  }
+}
 
 export function validateBirthday(month, day) {
   
@@ -275,6 +305,7 @@ export async function checkBirthdays(client) {
   const today = new Date();
   const currentMonth = today.getUTCMonth() + 1;
   const currentDay = today.getUTCDate();
+  const currentYear = today.getUTCFullYear();
 
   if (process.env.NODE_ENV !== 'production') {
     logger.debug(`🎂 Running daily birthday check for UTC: ${currentMonth}/${currentDay}.`);
@@ -321,11 +352,19 @@ export async function checkBirthdays(client) {
       // Use the canonical birthday storage (guild:<id>:birthdays) that set/remove commands write to.
       const birthdays = (await getGuildBirthdays(client, guildId)) || {};
       const birthdayMembers = [];
+      const rewardedMembers = [];
       for (const [userId, userData] of Object.entries(birthdays)) {
         if (userData.month === currentMonth && userData.day === currentDay) {
           const member = await guild.members.fetch(userId).catch(() => null);
           if (member) {
             birthdayMembers.push(member);
+            try {
+              if (await awardBirthdayXp(client, guild, member, currentYear)) {
+                rewardedMembers.push(member);
+              }
+            } catch (error) {
+              logger.error(`Error awarding birthday XP to ${userId} in guild ${guildId}:`, error);
+            }
             if (birthdayRoleId) {
               try {
                 await member.roles.add(birthdayRoleId, "Happy Birthday! 🎉");
@@ -345,7 +384,7 @@ export async function checkBirthdays(client) {
         await channel.send({
           embeds: [{
             title: '🎉 Happy Birthday! 🎂',
-            description: `A very happy birthday to ${mentionList}! Wishing you an amazing day! 🎈`,
+            description: `A very happy birthday to ${mentionList}! Wishing you an amazing day! 🎈${rewardedMembers.length ? `\n\n**${BIRTHDAY_XP_REWARD} XP** birthday rewards awarded to: ${rewardedMembers.map((member) => member.toString()).join(', ')}` : ''}`,
             color: 0xff69b4,
             footer: { text: 'Birthday Bot' },
             timestamp: new Date()

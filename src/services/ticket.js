@@ -79,7 +79,14 @@ export const getUserTicketCount = wrapServiceBoundary(async function getUserTick
   context: {},
 });
 
-export async function createTicket(guild, member, categoryId, reason = 'No reason provided', priority = 'none') {
+export async function createTicket(
+  guild,
+  member,
+  categoryId,
+  reason = 'No reason provided',
+  priority = 'none',
+  requestCategory = 'general-support',
+) {
   try {
     const config = await getGuildConfig(guild.client, guild.id);
     const ticketConfig = config.tickets || {};
@@ -165,6 +172,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
       status: 'open',
       claimedBy: null,
       priority: priority || 'none',
+      requestCategory,
       reason,
     };
     
@@ -174,9 +182,10 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     
     const embed = createEmbed({
       title: `Ticket #${ticketNumber}`,
-      description: `${member.toString()}, thanks for creating a ticket!\n\n**Reason:** ${reason}\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
+      description: `${member.toString()}, thanks for creating a ticket!\n\n**Category:** ${requestCategory}\n**Reason:** ${reason}\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
       color: priorityInfo.color,
       fields: [
+        { name: 'Request Type', value: requestCategory, inline: true },
         { name: 'Status', value: '🟢 Open', inline: true },
         { name: 'Claimed By', value: 'Not claimed', inline: true },
         { name: 'Created', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
@@ -222,6 +231,7 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
         executorId: member.id,
         reason: reason,
         priority: priority || 'none',
+        requestCategory,
         metadata: {
           channelId: channel.id,
           categoryName: category?.name || 'Default'

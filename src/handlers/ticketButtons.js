@@ -8,6 +8,7 @@ import { InteractionHelper } from '../utils/interactionHelper.js';
 import { checkRateLimit } from '../utils/rateLimiter.js';
 import { replyUserError, ErrorTypes, handleInteractionError, createError } from '../utils/errorHandler.js';
 import { getTicketPermissionContext } from '../utils/ticket/ticketPermissions.js';
+import { getTicketCategory } from '../services/ticketCategories.js';
 
 function escapeHtml(text) {
   if (!text) return '';
@@ -102,45 +103,52 @@ async function ensureTicketPermission(interaction, client, actionLabel, options 
   return context;
 }
 
+async function showTicketCreationModal(interaction, client, categoryValue = 'general-support') {
+  const category = getTicketCategory(categoryValue);
+  if (!category) {
+    await replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'Please choose a valid ticket category.' });
+    return;
+  }
+
+  const rateLimitKey = `${interaction.user.id}:create_ticket`;
+  const allowed = await checkRateLimit(rateLimitKey, 3, 60000);
+  if (!allowed) {
+    await replyUserError(interaction, { type: ErrorTypes.RATE_LIMIT, message: 'You are creating tickets too quickly. Please wait a minute and try again.' });
+    return;
+  }
+
+  const config = await getGuildConfig(client, interaction.guildId);
+  const maxTicketsPerUser = config.maxTicketsPerUser || 3;
+  const { getUserTicketCount } = await import('../services/ticket.js');
+  const currentTicketCount = await getUserTicketCount(interaction.guildId, interaction.user.id);
+
+  if (currentTicketCount >= maxTicketsPerUser) {
+    await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: `You have reached the maximum number of open tickets (${maxTicketsPerUser}).\n\nPlease close your existing tickets before creating a new one.\n\n**Current Tickets:** ${currentTicketCount}/${maxTicketsPerUser}` });
+    return;
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId(`create_ticket_modal:${category.value}`)
+    .setTitle(`${category.label} Ticket`);
+
+  const reasonInput = new TextInputBuilder()
+    .setCustomId('reason')
+    .setLabel('Why are you creating this ticket?')
+    .setStyle(TextInputStyle.Paragraph)
+    .setPlaceholder('Describe your issue...')
+    .setRequired(true)
+    .setMaxLength(1000);
+
+  modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+  await interaction.showModal(modal);
+}
+
 const createTicketHandler = {
   name: 'create_ticket',
   async execute(interaction, client) {
     try {
       if (!(await ensureGuildContext(interaction))) return;
-
-      const rateLimitKey = `${interaction.user.id}:create_ticket`;
-      const allowed = await checkRateLimit(rateLimitKey, 3, 60000);
-      if (!allowed) {
-        await replyUserError(interaction, { type: ErrorTypes.RATE_LIMIT, message: 'You are creating tickets too quickly. Please wait a minute and try again.' });
-        return;
-      }
-
-      const config = await getGuildConfig(client, interaction.guildId);
-      const maxTicketsPerUser = config.maxTicketsPerUser || 3;
-      
-      const { getUserTicketCount } = await import('../services/ticket.js');
-      const currentTicketCount = await getUserTicketCount(interaction.guildId, interaction.user.id);
-      
-      if (currentTicketCount >= maxTicketsPerUser) {
-        return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: `You have reached the maximum number of open tickets (${maxTicketsPerUser}).\n\nPlease close your existing tickets before creating a new one.\n\n**Current Tickets:** ${currentTicketCount}/${maxTicketsPerUser}` });
-      }
-      
-      const modal = new ModalBuilder()
-        .setCustomId('create_ticket_modal')
-        .setTitle('Create a Ticket');
-
-      const reasonInput = new TextInputBuilder()
-        .setCustomId('reason')
-        .setLabel('Why are you creating this ticket?')
-        .setStyle(TextInputStyle.Paragraph)
-        .setPlaceholder('Describe your issue...')
-        .setRequired(true)
-        .setMaxLength(1000);
-
-      const actionRow = new ActionRowBuilder().addComponents(reasonInput);
-      modal.addComponents(actionRow);
-
-      await interaction.showModal(modal);
+      await showTicketCreationModal(interaction, client, 'general-support');
     } catch (error) {
       logger.error('Error creating ticket modal:', error);
       if (!interaction.replied && !interaction.deferred) {
@@ -150,9 +158,24 @@ const createTicketHandler = {
   }
 };
 
+const createTicketCategoryHandler = {
+  name: 'create_ticket_category',
+  async execute(interaction, client) {
+    try {
+      if (!(await ensureGuildContext(interaction))) return;
+      await showTicketCreationModal(interaction, client, interaction.values[0]);
+    } catch (error) {
+      logger.error('Error opening categorized ticket modal:', error);
+      if (!interaction.replied && !interaction.deferred) {
+        await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'Could not open ticket creation form.' });
+      }
+    }
+  },
+};
+
 const createTicketModalHandler = {
   name: 'create_ticket_modal',
-  async execute(interaction, client) {
+  async execute(interaction, client, args = []) {
     try {
       if (!(await ensureGuildContext(interaction))) return;
 
@@ -162,12 +185,19 @@ const createTicketModalHandler = {
       const reason = interaction.fields.getTextInputValue('reason');
       const config = await getGuildConfig(client, interaction.guildId);
       const categoryId = config.ticketCategoryId || null;
+      const requestCategory = getTicketCategory(args[0] || 'general-support');
+      if (!requestCategory) {
+        await replyUserError(interaction, { type: ErrorTypes.VALIDATION, message: 'This ticket category is no longer available. Please start a new ticket.' });
+        return;
+      }
       
       const { channel } = await createTicket(
         interaction.guild,
         interaction.member,
         categoryId,
-        reason
+        reason,
+        'none',
+        requestCategory.label,
       );
       await interaction.editReply({
         embeds: [successEmbed(
@@ -473,6 +503,7 @@ const deleteTicketHandler = {
 
 export default createTicketHandler;
 export { 
+  createTicketCategoryHandler,
   createTicketModalHandler, 
   closeTicketModalHandler,
   closeTicketHandler, 

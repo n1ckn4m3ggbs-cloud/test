@@ -16,6 +16,7 @@ import {
     ComponentType,
     EmbedBuilder,
 } from 'discord.js';
+import { TICKET_CATEGORIES } from '../../../services/ticketCategories.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
 import { successEmbed, infoEmbed } from '../../../utils/embeds.js';
 import { logger } from '../../../utils/logger.js';
@@ -96,6 +97,19 @@ function buildPanelButtonRow(config) {
     );
 }
 
+function buildPanelCategoryRow() {
+    return new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId('create_ticket_category')
+            .setPlaceholder('Choose a ticket category')
+            .addOptions(TICKET_CATEGORIES.map(({ label, value, description }) => ({
+                label,
+                value,
+                description,
+            }))),
+    );
+}
+
 async function repostTicketPanel(client, guild, guildConfig, guildId) {
     const channel = await guild.channels.fetch(guildConfig.ticketPanelChannelId).catch(() => null);
     if (!channel) {
@@ -108,7 +122,7 @@ async function repostTicketPanel(client, guild, guildConfig, guildId) {
 
     const sentPanel = await channel.send({
         embeds: [buildPanelEmbed(guildConfig)],
-        components: [buildPanelButtonRow(guildConfig)],
+        components: [buildPanelButtonRow(guildConfig), buildPanelCategoryRow()],
     });
 
     await persistPanelMessageId(client, guildId, guildConfig, sentPanel.id);
